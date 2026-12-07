@@ -9,6 +9,7 @@ private:
     int num_threads;
     std::vector<double> progress;
     std::vector<int> file_number;
+    mutable std::vector<long> last_shown;  // last displayed progress (in 0.1% steps) per thread
 public:
     ProgressBar(int threads);
 

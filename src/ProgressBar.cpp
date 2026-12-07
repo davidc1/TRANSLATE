@@ -46,6 +46,17 @@ void ProgressBar::new_file(int file, int thread)
  */
 void ProgressBar::display() const
 {
+    // Only redraw when the shown value changes (0.1% steps). Redrawing on every step wrote
+    // gigabytes of "File N: x%" to stdout in long runs, which fills grid-worker disks.
+    if (last_shown.size() != progress.size())
+        last_shown.assign(progress.size(), -1);
+    bool changed = false;
+    for (int k = 0; k < num_threads; k++) {
+        const long permille = static_cast<long>(progress[k] * 1000);
+        if (permille != last_shown[k]) { last_shown[k] = permille; changed = true; }
+    }
+    if (!changed)
+        return;
     std::cout << "\r";
     for (int k = 0; k < num_threads; k++)
         std::cout << "File " << file_number[k] << ": " << progress[k] * 100 << "%   ";
