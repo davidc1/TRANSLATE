@@ -26,7 +26,8 @@ const bool is_diff = true;                      // Use differential cross-sectio
 const bool is_gas = false;                       // Is this in gas? Or liquid? Make sure to update the number density
 const bool track_child_ions = false;            // Keep track of child electrons and their ionizations? Or only ionizations of the main, simulated electron?
 const bool uniform_field = true;                // Is this in a uniform field? Or are we simulating a tip / tip array?
-const bool interactions = true;                 // Simulate interactions?
+const bool interactions = true;
+const int bfield_axis = 1;                      // B-field axis: 0 = x (parallel to drift), 1 = y, 2 = z (see bfield_vector in Electron.cpp)                 // Simulate interactions?
 const bool single_tip = true;                   // Is this is a non-uniform field, simulate a single tip? Or simulate an array of tips?
 const double spawn_height_scale = 1.0;          // Within the simulated volume (when using a non-uniform field), where should the spawn disc be located? 1.0 is at the top, 0.0 is at the bottom.
 const double spawn_width_scale = 1.0;           // Within the simulated volume (when using a non-uniform field), how should the radius of the spawn disc be scaled? 1.0 is the width of the simulated volume, 0.0 is a point.

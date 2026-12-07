@@ -1,3 +1,5 @@
+#include <cstdlib>
+#include <string>
 #include <array>
 #include <chrono>
 #include <iostream>
@@ -335,29 +337,36 @@ Vec accel_from_E(Vec pos, double volts) {
 
 
 /*
+ * Magnetic field vector used in the equation of motion (in T).
+ *
+ * Sign convention: the code integrates dv/dt = (e/m_e)(E_code + v x B_code) with
+ * E_code = +|E| x-hat, i.e. a positive charge pushed along +x. This is equivalent to
+ * a physical electron in E_phys = -|E| x-hat and B_phys = -B_code. With the default
+ * B_code = -magnetic * y-hat, a positive `magnetic` therefore means B_phys = +|B| y-hat
+ * (the paper's B || y, E || x configuration).
+ *
+ * bfield_axis (Constants.h): 0 = x (B parallel to drift), 1 = y, 2 = z.
+ */
+Vec bfield_vector(double magnetic) {
+  double b = -1 * magnetic;
+  if (bfield_axis == 0) return Vec(b, 0, 0);
+  if (bfield_axis == 2) return Vec(0, 0, b);
+  return Vec(0, b, 0);
+}
+
+/*
  * Gives the acceleration felt by the electron in a magnetic field
  * @param The velocity of the electron (in m/s)
  * @return The acceleration of the electron (in m/s^2)
  */
 Vec accel_from_B(Vec velocity, double magnetic){
-  double magntitude = -1 * magnetic ;
-  Vec magnetic_field(0, magntitude, 0); // In Teslas (Generally points in any direction perpendicular to E-field direction (+x direction) so have the B-field point in -y direction)
-  double B_x = (velocity.y * magnetic_field.z - velocity.z * magnetic_field.y);
-  double B_y = (velocity.z * magnetic_field.x - velocity.x * magnetic_field.z);
-  double B_z = (velocity.x * magnetic_field.y - velocity.y * magnetic_field.x);
-
-  Vec b_field(B_x, B_y, B_z);
-
-  return (e / m_e) * b_field;
+  return (e / m_e) * cross(velocity, bfield_vector(magnetic));
 }
 
 
 Vec total_accel(Vec pos, double volts, Vec velocity, double magnetic){
   return accel_from_B(velocity, magnetic) + accel_from_E(pos, volts);
 }
-
-
-
 
 
 /*
@@ -689,13 +698,23 @@ void Electron::update_pos_vel() {
 	      << std::endl;
   }
   
-  if (!uniform_field) {
-    _x += _v * _time_to_collision + 0.5 * total_accel(_x, _volts_per_cm, _v, _bfield)* _time_to_collision * _time_to_collision;
-    _v += 0.5 * (total_accel(_x, _volts_per_cm, _v, _bfield) + total_accel(_x, _volts_per_cm, _v, _bfield)) * _time_to_collision;
-  } else {
-    _x += _v * _time_to_collision + 0.5 *total_accel(_x, _volts_per_cm, _v, _bfield) * _time_to_collision * _time_to_collision;
-    _v += total_accel(_x, _volts_per_cm, _v, _bfield) * _time_to_collision;
+  // Boris push: half electric kick, exact-norm magnetic rotation, half electric kick.
+  // The magnetic step preserves |v| to machine precision (no spurious heating from B),
+  // and for B = 0 this reduces exactly to the original constant-acceleration update.
+  const double dt = _time_to_collision;
+  const Vec v_old = _v;
+  const Vec aE = uniform_field ? Vec((e / m_e) * _volts_per_cm * 1e2, 0, 0)
+                               : accel_from_E(_x, _volts_per_cm);
+
+  Vec v_minus = _v + aE * (0.5 * dt);
+  if (_bfield != 0) {
+    Vec t = bfield_vector(_bfield) * ((e / m_e) * 0.5 * dt);
+    Vec s = t * (2.0 / (1.0 + dot(t, t)));
+    Vec v_prime = v_minus + cross(v_minus, t);
+    v_minus = v_minus + cross(v_prime, s);
   }
+  _v = v_minus + aE * (0.5 * dt);
+  _x += (v_old + _v) * (0.5 * dt);
 
   if (norm(x_old-_x) > 1e-4) {
     std::cout << std::scientific
@@ -790,8 +809,6 @@ void Electron::update(std::vector<Electron*> &electron_list, int& total_ionizati
   
   _scatteringangle = -1;
   
-  // Collision-related terminal velocity cap disabled for vacuum tests.
-#if 0
   // If interactions are turned off, implement a terminal velocity
   if (!interactions) {
     if (norm(_v) > 1000) {
@@ -799,11 +816,9 @@ void Electron::update(std::vector<Electron*> &electron_list, int& total_ionizati
       _v *= 1000;
     }
   }
-#endif
   
   // Draw an argon vector and determine interaction probabilities
   _energy = J_to_eV(0.5 * m_e * dot(_v, _v));
-#if 0
   Vec vm = random_velocity(generator);
   double u = norm(_v - vm);
   
@@ -920,7 +935,6 @@ void Electron::update(std::vector<Electron*> &electron_list, int& total_ionizati
     _dist = norm( _lastinteractionposition - _x );
     _lastinteractionposition = _x;
   }
-#endif
   
   // Update the electron's energy and total time simulated
   _energy = J_to_eV(0.5 * m_e * dot(_v, _v));
@@ -949,7 +963,12 @@ void generate_plot(int volts, double elec_energy, double magnetic, double cutoff
     
     // Setup a progress bar and create the random number generator for the thread
     bar.new_file(cores * i + (k + 1), k);
-    std::mt19937 generator(std::chrono::system_clock::now().time_since_epoch().count());
+    // Seed: TRANSLATE_SEED (e.g. derived from the grid $PROCESS) for reproducible jobs; otherwise the clock.
+    unsigned long long seed = std::chrono::system_clock::now().time_since_epoch().count();
+    if (const char* s = std::getenv("TRANSLATE_SEED"))
+      seed = std::strtoull(s, nullptr, 10) * 1000003ULL + (unsigned long long)(cores * i + k);
+    std::mt19937 generator(seed);
+    std::cerr << "[TRANSLATE] file " << (cores * i + (k + 1)) << " seed " << seed << std::endl;
     
     // Setup the array of electrons to be simulated
     std::vector<Electron*> electron_list;
@@ -957,7 +976,9 @@ void generate_plot(int volts, double elec_energy, double magnetic, double cutoff
     electron_list.push_back(new Electron(0, volts, magnetic, starting_pos(generator), random_unit_vector(generator) * eV_to_v(elec_energy), generator, debug, status));
     
     // Open the file to write to
-    std::ofstream file("../py/simulation-runs/"
+    const char* outdir_env = std::getenv("TRANSLATE_OUTDIR");
+    const std::string outdir = outdir_env ? std::string(outdir_env) + "/" : std::string("../py/simulation-runs/");
+    std::ofstream file(outdir
 		       + std::to_string(volts) + "V_" + std::to_string(cores * i + (k + 1)) + ".txt");
     assert(file.is_open());
     

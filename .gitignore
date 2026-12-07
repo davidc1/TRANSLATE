@@ -5,3 +5,5 @@ py/
 !py/*.ipynb
 !py/utils.py
 *~
+build*/
+py/simulation-runs/
