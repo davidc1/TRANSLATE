@@ -299,6 +299,10 @@ int z_index(double z_val) {
  */
 Vec accel_from_E(Vec pos, double volts) {
   
+  // Uniform drift field along +x: never touch the tip LUT (it is undefined outside the tip volume).
+  if (uniform_field)
+    return Vec((e / m_e) * volts * 1e2, 0, 0);
+  
   Vec local = local_coords(pos);
   
   double r_val;
